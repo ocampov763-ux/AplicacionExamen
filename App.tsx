@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
+  KeyboardAvoidingView,
+  Platform,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -8,7 +10,9 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Avatar, Button, Card, Chip, IconButton, MD3LightTheme, PaperProvider, Searchbar } from 'react-native-paper';
+import { Avatar, Button, Card, Chip, IconButton, MD3LightTheme, PaperProvider, Searchbar, TextInput as PaperTextInput } from 'react-native-paper';
+import { authenticate } from './src/authApi';
+import type { AuthMode, AuthResult } from './src/authApi';
 
 type Vacancy = {
   id: number;
@@ -89,6 +93,7 @@ const vacancies: Vacancy[] = [
 type Screen = 'home' | 'explore' | 'saved' | 'applications' | 'profile' | 'detail';
 
 function App() {
+  const [authResult, setAuthResult] = useState<AuthResult | null>(null);
   const [screen, setScreen] = useState<Screen>('home');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('Todas');
@@ -128,7 +133,9 @@ function App() {
     >
     <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
-      {screen === 'detail' ? (
+      {!authResult ? (
+        <AuthScreen onAuthenticated={setAuthResult} />
+      ) : screen === 'detail' ? (
         <DetailScreen vacancy={selected} applied={applied.includes(selected.id)} saved={saved.includes(selected.id)} onToggleSaved={() => toggleSaved(selected.id)} onBack={() => setScreen(returnScreen)} onApply={() => setApplied(current => current.includes(selected.id) ? current : [...current, selected.id])} />
       ) : (
         <>
@@ -142,7 +149,7 @@ function App() {
             ) : screen === 'applications' ? (
               <ApplicationsScreen items={vacancies.filter(item => applied.includes(item.id))} onOpen={openDetail} />
             ) : (
-              <ProfileScreen onNavigate={setScreen} savedCount={saved.length} applicationCount={applied.length} />
+              <ProfileScreen onNavigate={setScreen} savedCount={saved.length} applicationCount={applied.length} email={authResult.user.email} onLogout={() => { setAuthResult(null); setSaved([]); setApplied([]); setScreen('home'); }} />
             )}
           </ScrollView>
           <BottomBar active={screen} onNavigate={setScreen} />
@@ -150,6 +157,68 @@ function App() {
       )}
     </SafeAreaView>
     </PaperProvider>
+  );
+}
+
+function AuthScreen({ onAuthenticated }: { onAuthenticated: (result: AuthResult) => void }) {
+  const [mode, setMode] = useState<AuthMode>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const submit = async () => {
+    setError('');
+    if (mode === 'register' && password !== confirmation) {
+      setError('Las contraseñas no coinciden.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await authenticate(mode, email, password);
+      onAuthenticated(result);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'No se pudo completar la solicitud.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const changeMode = (nextMode: AuthMode) => {
+    setMode(nextMode);
+    setError('');
+    setPassword('');
+    setConfirmation('');
+  };
+
+  return (
+    <KeyboardAvoidingView style={styles.authRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView contentContainerStyle={styles.authPage} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <View style={styles.authHero}>
+          <View style={styles.authLogo}><Text style={styles.authLogoGlyph}>▱</Text></View>
+          <Text style={styles.authBrand}>Gestor de residencias{ '\n' }profesionales</Text>
+          <Text style={styles.authTagline}>Tu talento, nuestro futuro</Text>
+          <View style={styles.authOrb} />
+        </View>
+        <Card mode="elevated" elevation={2} style={styles.authCard}>
+          <Card.Content style={styles.authCardContent}>
+            <Text style={styles.authTitle}>{mode === 'login' ? '¡Qué gusto verte!' : 'Crea tu cuenta'}</Text>
+            <Text style={styles.authSubtitle}>{mode === 'login' ? 'Inicia sesión para continuar con tus residencias.' : 'Regístrate con tu correo para guardar tu progreso.'}</Text>
+            <View style={styles.authModeSwitch}>
+              <TouchableOpacity onPress={() => changeMode('login')} style={[styles.authModeButton, mode === 'login' && styles.authModeButtonActive]}><Text style={[styles.authModeText, mode === 'login' && styles.authModeTextActive]}>Iniciar sesión</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => changeMode('register')} style={[styles.authModeButton, mode === 'register' && styles.authModeButtonActive]}><Text style={[styles.authModeText, mode === 'register' && styles.authModeTextActive]}>Registrarme</Text></TouchableOpacity>
+            </View>
+            <PaperTextInput mode="outlined" label="Correo electrónico" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" left={<PaperTextInput.Icon icon="email-outline" />} style={styles.authInput} outlineStyle={styles.authInputOutline} />
+            <PaperTextInput mode="outlined" label="Contraseña" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoComplete={mode === 'register' ? 'new-password' : 'current-password'} left={<PaperTextInput.Icon icon="lock-outline" />} style={styles.authInput} outlineStyle={styles.authInputOutline} />
+            {mode === 'register' && <PaperTextInput mode="outlined" label="Confirmar contraseña" value={confirmation} onChangeText={setConfirmation} secureTextEntry autoCapitalize="none" autoComplete="new-password" left={<PaperTextInput.Icon icon="lock-check-outline" />} style={styles.authInput} outlineStyle={styles.authInputOutline} />}
+            {error ? <Text accessibilityRole="alert" style={styles.authError}>{error}</Text> : null}
+            <Button mode="contained" icon={mode === 'login' ? 'login' : 'account-plus-outline'} onPress={submit} loading={busy} disabled={busy || !email.trim() || !password || (mode === 'register' && !confirmation)} buttonColor={colors.purple} textColor="white" style={styles.authSubmit} contentStyle={styles.authSubmitContent} labelStyle={styles.authSubmitLabel}>{mode === 'login' ? 'Entrar' : 'Crear cuenta'}</Button>
+            <Text style={styles.authFootnote}>Usa un correo que puedas consultar. Tu contraseña se almacena protegida.</Text>
+          </Card.Content>
+        </Card>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -292,7 +361,7 @@ function ApplicationsScreen({ items, onOpen }: { items: Vacancy[]; onOpen: (vaca
   </>;
 }
 
-function ProfileScreen({ onNavigate, savedCount, applicationCount }: { onNavigate: (screen: Screen) => void; savedCount: number; applicationCount: number }) {
+function ProfileScreen({ onNavigate, savedCount, applicationCount, email, onLogout }: { onNavigate: (screen: Screen) => void; savedCount: number; applicationCount: number; email: string; onLogout: () => void }) {
   return <>
     <View style={styles.pageHeader}><Text style={styles.eyebrow}>ESPACIO PERSONAL</Text><Text style={styles.exploreTitle}>Mi perfil</Text></View>
     <Card mode="contained" style={styles.profileCard}>
@@ -300,6 +369,7 @@ function ProfileScreen({ onNavigate, savedCount, applicationCount }: { onNavigat
         <Avatar.Text size={74} label="VO" style={styles.profileAvatar} labelStyle={styles.profileAvatarLabel} />
         <Text style={styles.profileName}>Víctor Ocampo</Text>
         <Text style={styles.profileRole}>Estudiante · Desarrollo de software</Text>
+        <Text style={styles.profileEmail}>{email}</Text>
         <View style={styles.profileTag}><Text style={styles.profileTagText}>Buscando residencia profesional</Text></View>
       </Card.Content>
     </Card>
@@ -311,6 +381,7 @@ function ProfileScreen({ onNavigate, savedCount, applicationCount }: { onNavigat
     <Text style={styles.sectionTitle}>Accesos rápidos</Text>
     <Button mode="outlined" icon="bookmark-outline" onPress={() => onNavigate('saved')} style={styles.profileAction} textColor={colors.ink} contentStyle={styles.profileActionContent}>Ver vacantes guardadas</Button>
     <Button mode="contained" icon="arrow-top-right" onPress={() => onNavigate('applications')} style={styles.profileAction} buttonColor={colors.filterActive} textColor="white" contentStyle={styles.profileActionContent}>Ver mis postulaciones</Button>
+    <Button mode="text" icon="logout" onPress={onLogout} style={styles.profileLogout} textColor={colors.muted}>Cerrar sesión</Button>
   </>;
 }
 
@@ -346,10 +417,17 @@ const paperIconGlyphs: Record<string, string> = {
   close: '×',
   bookmark: '◆',
   'bookmark-outline': '◇',
+  'email-outline': '✉',
+  'lock-outline': '▣',
+  'lock-check-outline': '✓',
+  login: '↪',
+  'account-plus-outline': '＋',
+  logout: '↩',
 };
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.background }, page: { paddingHorizontal: 22, paddingTop: 12 },
+  authRoot: { flex: 1 }, authPage: { flexGrow: 1, paddingHorizontal: 22, paddingBottom: 26, justifyContent: 'center' }, authHero: { minHeight: 188, padding: 23, backgroundColor: '#064B96', borderRadius: 25, overflow: 'hidden', justifyContent: 'center', marginBottom: 16 }, authLogo: { width: 43, height: 43, borderRadius: 13, backgroundColor: 'rgba(255,255,255,0.17)', alignItems: 'center', justifyContent: 'center', marginBottom: 12 }, authLogoGlyph: { color: 'white', fontSize: 32, fontWeight: '900' }, authBrand: { color: 'white', fontSize: 22, lineHeight: 25, fontWeight: '900', letterSpacing: -0.5 }, authTagline: { color: '#C7E2FF', fontSize: 12, marginTop: 6 }, authOrb: { position: 'absolute', width: 140, height: 140, borderRadius: 80, borderWidth: 18, borderColor: 'rgba(255,255,255,0.07)', right: -44, bottom: -58 }, authCard: { backgroundColor: colors.surface, borderRadius: 23, borderWidth: 1, borderColor: colors.border }, authCardContent: { padding: 20 }, authTitle: { color: colors.ink, fontSize: 23, fontWeight: '900' }, authSubtitle: { color: colors.muted, fontSize: 11, lineHeight: 16, marginTop: 5, marginBottom: 17 }, authModeSwitch: { flexDirection: 'row', backgroundColor: '#EAF4FF', borderRadius: 12, padding: 4, marginBottom: 15 }, authModeButton: { flex: 1, minHeight: 37, alignItems: 'center', justifyContent: 'center', borderRadius: 9 }, authModeButtonActive: { backgroundColor: colors.purple }, authModeText: { color: colors.muted, fontSize: 10, fontWeight: '700' }, authModeTextActive: { color: 'white' }, authInput: { backgroundColor: colors.surface, marginBottom: 11 }, authInputOutline: { borderRadius: 13 }, authError: { color: '#B42335', fontSize: 11, lineHeight: 16, marginBottom: 11 }, authSubmit: { borderRadius: 13, marginTop: 4 }, authSubmitContent: { minHeight: 49 }, authSubmitLabel: { fontSize: 13, fontWeight: '900' }, authFootnote: { color: colors.muted, fontSize: 9, lineHeight: 14, textAlign: 'center', marginTop: 14 },
   homeHeader: { marginHorizontal: -22, marginTop: -12, marginBottom: -4, paddingHorizontal: 22, paddingTop: 22, paddingBottom: 39, backgroundColor: '#064B96', borderBottomLeftRadius: 34, borderBottomRightRadius: 34, overflow: 'hidden' }, headerShapeOne: { position: 'absolute', width: 230, height: 230, borderRadius: 120, backgroundColor: 'rgba(255,255,255,0.06)', right: -95, top: -133 }, headerShapeTwo: { position: 'absolute', width: 180, height: 180, borderRadius: 100, backgroundColor: 'rgba(42,139,232,0.24)', right: -48, bottom: -112 }, homeHeaderRow: { flexDirection: 'row', alignItems: 'center' }, gradMark: { width: 57, height: 57, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' }, gradMarkText: { color: 'white', fontSize: 43, lineHeight: 49, fontWeight: '900' }, homeHeaderTitleWrap: { marginLeft: 13, flex: 1 }, homeHeaderTitle: { color: 'white', fontSize: 19, lineHeight: 21, fontWeight: '900', letterSpacing: -0.4 }, homeHeaderTagline: { color: '#BBDFFF', fontSize: 10, marginTop: 5 }, homeBell: { width: 39, height: 42, alignItems: 'center', justifyContent: 'center', marginLeft: 3 }, homeBellGlyph: { color: 'white', fontSize: 25 }, homeBellBadge: { position: 'absolute', top: 1, right: 0, width: 17, height: 17, borderRadius: 9, backgroundColor: '#F04B54', alignItems: 'center', justifyContent: 'center' }, homeBellBadgeText: { color: 'white', fontSize: 9, fontWeight: '900' },
   studentCard: { backgroundColor: colors.surface, borderRadius: 22, marginTop: -18, marginBottom: 18, borderWidth: 1, borderColor: colors.border }, studentCardContent: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 16 }, studentAvatar: { backgroundColor: '#B6D9F8' }, studentAvatarLabel: { color: '#0D4F98', fontWeight: '900' }, studentDivider: { width: 2, height: 68, backgroundColor: '#91C3F2', marginHorizontal: 14 }, studentDetails: { flex: 1 }, studentName: { color: colors.ink, fontSize: 17, fontWeight: '900', letterSpacing: -0.4 }, studentCareer: { color: colors.muted, fontSize: 11, marginTop: 4 }, semesterChip: { alignSelf: 'flex-start', marginTop: 8, backgroundColor: '#D9ECFF', height: 26 }, semesterText: { color: '#0D4F98', fontSize: 9, fontWeight: '800', marginVertical: 0 },
   homeActionGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', marginBottom: 7 }, homeAction: { width: '48.5%', minHeight: 102, backgroundColor: '#D9ECFF', borderRadius: 19, paddingHorizontal: 13, paddingVertical: 12, marginBottom: 11, flexDirection: 'row', alignItems: 'center' }, homeActionIcon: { color: '#0D4F98', fontSize: 31, width: 40, textAlign: 'center', fontWeight: '900' }, homeActionTitle: { flex: 1, color: '#153B71', fontSize: 11, lineHeight: 14, fontWeight: '800', marginLeft: 7 }, homeActionArrow: { color: '#0D4F98', fontSize: 23, marginLeft: 2 },
@@ -370,7 +448,7 @@ const styles = StyleSheet.create({
   paperSearch: { backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.border }, paperSearchInput: { fontSize: 11 }, paperChip: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, marginRight: 8 }, paperChipActive: { backgroundColor: colors.filterActive, borderColor: colors.filterActive }, paperChipText: { color: colors.muted, fontSize: 10 }, paperChipTextActive: { color: 'white' },
   companyLogo: { backgroundColor: '#F7F8FC', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }, cocaLogo: { color: '#D22F36', fontSize: 17, fontWeight: '900', fontStyle: 'italic', letterSpacing: -1.5 }, googleLogo: { color: '#4285F4', fontSize: 28, fontWeight: '900' }, audiLogo: { backgroundColor: '#E9EDF2' }, audiRings: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }, audiRing: { width: 12, height: 12, borderRadius: 7, borderWidth: 1.8, borderColor: '#303B49', marginHorizontal: -2.8 }, vwLogo: { width: '72%', height: '72%', borderRadius: 50, borderWidth: 2, borderColor: '#1E4E8C', alignItems: 'center', justifyContent: 'center' }, vwLogoText: { color: '#1E4E8C', fontSize: 15, fontWeight: '900' }, intelLogo: { color: '#0875BC', fontSize: 15, fontWeight: '900', fontStyle: 'italic', letterSpacing: -1 },
   pageHeader: { marginTop: 8, marginBottom: 18 }, pageHeaderCopy: { color: colors.muted, fontSize: 11, lineHeight: 16, marginTop: -10 }, emptyCard: { paddingVertical: 38, paddingHorizontal: 25, backgroundColor: colors.surface, borderRadius: 20, alignItems: 'center', borderWidth: 1, borderColor: colors.line }, emptyIcon: { fontSize: 30, color: colors.purple }, emptyTitle: { marginTop: 10, color: colors.ink, fontWeight: '800', fontSize: 14, textAlign: 'center' }, emptyCopy: { marginTop: 5, color: colors.muted, fontSize: 10, textAlign: 'center', lineHeight: 15 }, applicationStatusChip: { backgroundColor: '#DCEEFF' }, applicationStatusText: { color: colors.blueAccent, fontSize: 8, fontWeight: '800' },
-  saveCardButton: { margin: 0 }, detailBookmark: { margin: 0, width: 38, height: 38 }, profileCard: { backgroundColor: colors.surface, borderRadius: 24, borderWidth: 1, borderColor: colors.border }, profileContent: { alignItems: 'center', paddingVertical: 25 }, profileAvatar: { backgroundColor: colors.filterActive }, profileAvatarLabel: { color: 'white', fontWeight: '900' }, profileName: { color: colors.ink, fontSize: 20, fontWeight: '900', marginTop: 15 }, profileRole: { color: colors.muted, fontSize: 11, marginTop: 5 }, profileTag: { marginTop: 15, borderRadius: 10, paddingHorizontal: 11, paddingVertical: 7, backgroundColor: '#DCEEFF' }, profileTagText: { color: colors.blueAccent, fontSize: 9, fontWeight: '800' }, profileStats: { backgroundColor: colors.surface, borderRadius: 17, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingVertical: 17, marginVertical: 16 }, profileStat: { alignItems: 'center', flex: 1 }, profileStatValue: { color: colors.ink, fontSize: 21, fontWeight: '900' }, profileStatLabel: { color: colors.muted, fontSize: 9, marginTop: 3 }, profileStatDivider: { width: 1, height: 32, backgroundColor: colors.border }, profileAction: { borderRadius: 14, marginTop: 12 }, profileActionContent: { minHeight: 48 },
+  saveCardButton: { margin: 0 }, detailBookmark: { margin: 0, width: 38, height: 38 }, profileCard: { backgroundColor: colors.surface, borderRadius: 24, borderWidth: 1, borderColor: colors.border }, profileContent: { alignItems: 'center', paddingVertical: 25 }, profileAvatar: { backgroundColor: colors.filterActive }, profileAvatarLabel: { color: 'white', fontWeight: '900' }, profileName: { color: colors.ink, fontSize: 20, fontWeight: '900', marginTop: 15 }, profileRole: { color: colors.muted, fontSize: 11, marginTop: 5 }, profileEmail: { color: colors.muted, fontSize: 10, marginTop: 5 }, profileTag: { marginTop: 15, borderRadius: 10, paddingHorizontal: 11, paddingVertical: 7, backgroundColor: '#DCEEFF' }, profileTagText: { color: colors.blueAccent, fontSize: 9, fontWeight: '800' }, profileStats: { backgroundColor: colors.surface, borderRadius: 17, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingVertical: 17, marginVertical: 16 }, profileStat: { alignItems: 'center', flex: 1 }, profileStatValue: { color: colors.ink, fontSize: 21, fontWeight: '900' }, profileStatLabel: { color: colors.muted, fontSize: 9, marginTop: 3 }, profileStatDivider: { width: 1, height: 32, backgroundColor: colors.border }, profileAction: { borderRadius: 14, marginTop: 12 }, profileActionContent: { minHeight: 48 }, profileLogout: { marginTop: 15 },
   detailRoot: { flex: 1, backgroundColor: colors.background }, detailPage: { paddingHorizontal: 22, paddingTop: 12, paddingBottom: 24 }, detailTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 22 }, detailNavTitle: { flex: 1, textAlign: 'center', color: colors.ink, fontSize: 13, fontWeight: '800' }, saveButton: { width: 38, height: 38, borderRadius: 13, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border }, saveIcon: { color: colors.purple, fontSize: 21 }, detailCompanyIcon: { width: 58, height: 58, borderRadius: 18, justifyContent: 'center', alignItems: 'center', marginBottom: 16 }, detailEmoji: { fontSize: 22, fontWeight: '900', color: colors.ink }, detailPill: { alignSelf: 'flex-start', backgroundColor: '#D9ECFF', borderRadius: 8, paddingHorizontal: 9, paddingVertical: 6 }, detailPillText: { color: colors.purple, fontSize: 8, fontWeight: '800', letterSpacing: 0.7 }, detailTitle: { color: colors.ink, fontWeight: '900', fontSize: 25, lineHeight: 30, letterSpacing: -0.7, marginTop: 11 }, detailCompany: { color: colors.muted, fontSize: 12, marginTop: 5, fontWeight: '600' }, verified: { color: colors.purple, fontSize: 12 }, detailMetaRow: { flexDirection: 'row', marginTop: 14, marginBottom: 18 }, metaItem: { flexDirection: 'row', alignItems: 'center', marginRight: 18 }, metaIcon: { color: colors.purple, fontSize: 15, marginRight: 4 }, metaText: { color: colors.muted, fontSize: 9 }, residencyInfo: { flexDirection: 'row', alignItems: 'center', padding: 14, backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.border, marginBottom: 19 }, residencyInfoIcon: { width: 35, height: 35, borderRadius: 11, backgroundColor: colors.highlight, textAlign: 'center', textAlignVertical: 'center', color: colors.purple, fontSize: 18, fontWeight: '700', marginRight: 11 }, residencyInfoLabel: { color: colors.muted, fontSize: 8, fontWeight: '800', letterSpacing: 0.7 }, residencyInfoValue: { color: colors.ink, fontSize: 12, fontWeight: '800', marginTop: 4 }, detailSectionTitle: { color: colors.ink, fontSize: 15, fontWeight: '800', marginBottom: 9, marginTop: 5 }, detailBody: { color: colors.muted, fontSize: 11, lineHeight: 18, marginBottom: 18 }, tagsRow: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 18 }, techTag: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 7, marginRight: 7, marginBottom: 5 }, techTagText: { color: colors.ink, fontSize: 9, fontWeight: '600' }, requirementRow: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: 8 }, requirementBullet: { width: 20, height: 20, borderRadius: 7, backgroundColor: '#D9ECFF', justifyContent: 'center', alignItems: 'center', marginRight: 9 }, requirementBulletText: { color: colors.purple, fontSize: 9, fontWeight: '800' }, requirementText: { flex: 1, color: colors.muted, fontSize: 10, lineHeight: 15, paddingTop: 2 }, locationCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.border, padding: 13, marginTop: 8, marginBottom: 10 }, locationPin: { color: colors.purple, fontSize: 21, marginRight: 11 }, locationTitle: { color: colors.ink, fontSize: 10, fontWeight: '800' }, locationText: { color: colors.muted, fontSize: 9, marginTop: 4 }, applyBar: { backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border, paddingHorizontal: 22, paddingTop: 12, paddingBottom: 16, shadowColor: '#000000', shadowOpacity: 0.2, shadowRadius: 12, elevation: 8 }, applyHint: { textAlign: 'center', color: colors.muted, fontSize: 9, marginBottom: 8 },
   paperApplyButton: { borderRadius: 16 }, paperApplyContent: { minHeight: 56 }, paperApplyLabel: { fontSize: 13, fontWeight: '900' },
 });

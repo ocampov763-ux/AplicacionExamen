@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: gestor-residencias-profesionales-api
+    runtime: node
+    plan: free
+    rootDir: api
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: gestor-residencias-profesionales-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+
+databases:
+  - name: gestor-residencias-profesionales-db
+    databaseName: residencias
+    user: residencias_app
+    plan: free
